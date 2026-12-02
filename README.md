@@ -5,7 +5,7 @@
 **Figma-style pinned comments for Airtable custom interfaces.** Testers click anything, leave a note, and reply in threads. Every note is saved as a record in your base, with the technical detail a developer or agent needs to fix it. Think BugHerd or Marker.io, but the feedback lives in Airtable.
 
 - **One file:** `src/feedback.tsx`. It uses only React and `@airtable/blocks/interface`, has no other dependencies, and injects its own CSS.
-- **@-mentions:** type `@` to tag anyone with access to the base. They get an `@N` badge and a highlighted pin until they open the note.
+- **@-mentions:** type `@` to tag anyone with access to the base. They get an `@N` badge until they open the note, and their pins are yellow.
 - **Themeable:** design a theme in the [playground](https://jpaulgale.github.io/airtable-interface-feedback/playground/) and paste it in.
 
 ## Quick start
@@ -74,9 +74,11 @@ Only **Comment, Page, Anchor, Position and Status** are required. Any other fiel
 
 ## @-mentions
 
+<p align="center"><img src="docs/mentions-demo.webp" alt="Sam types @jo in a comment, picks Jordan Lee from the suggestions and saves. In Jordan's view the Feedback button shows a yellow @1 badge; clicking it opens the comment, whose pin is yellow while other comments' pins stay blue" width="800"></p>
+
 Add the **Mentioned** field (and **Seen By**) to turn tagging on. Typing `@` in a comment or reply suggests people; arrow keys or the mouse pick one, and Enter or Tab inserts `@Full Name`. When the note is saved, everyone named is added to Mentioned.
 
-A tagged person sees an `@N` badge on the Feedback button and an outlined pin. Clicking the button opens their first unread mention, and opening it adds them to Seen By, which clears the badge. Tagging someone again in a reply removes them from Seen By so the badge comes back.
+A tagged person sees an `@N` badge on the Feedback button, and pins for comments that tag them are yellow (everyone else's keep the theme colour). Clicking the button opens their first unread mention, and opening it adds them to Seen By, which clears the badge. Tagging someone again in a reply removes them from Seen By so the badge comes back.
 
 - **Who can be tagged:** everyone in `base.activeCollaborators`. Some element types get an empty list. In that case pass `roster={{table: 'Team', field: 'User'}}`: a table with one record per person and a User (collaborator) field.
 - **No email:** Mentioned is plain text, so Airtable sends no notification. To email people, add an automation on Mentioned changing.

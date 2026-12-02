@@ -113,7 +113,8 @@ const FB_CSS = `
 .fb-err{color:#b00020;font-size:13px}
 .fb-pin{position:fixed;z-index:2147483000;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:var(--fb-pin-radius);border:2px solid var(--fb-surface);background:var(--fb-accent);color:var(--fb-on-accent);font:700 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer!important;padding:0}
 .fb-pin[aria-expanded=true]{background:var(--fb-ink);color:var(--fb-surface)}
-.fb-pin[data-me]{outline:3px solid var(--fb-mention,#ffd21f);outline-offset:1px}
+.fb-pin[data-me]{background:var(--fb-mention,#ffd21f);color:#1d1f25}
+.fb-pin[data-me][aria-expanded=true]{box-shadow:0 0 0 2px var(--fb-ink),0 2px 6px rgba(0,0,0,.3)}
 .fb-fab-n[data-me]{background:var(--fb-mention,#ffd21f);color:#1d1f25}
 .fb-atwrap{position:relative;flex:1}
 .fb-at{position:absolute;left:0;right:0;top:100%;z-index:2;margin:2px 0 0;padding:4px;list-style:none;background:var(--fb-surface);border:1px solid var(--fb-border);border-radius:calc(var(--fb-radius) - 2px);box-shadow:0 6px 20px rgba(0,0,0,.2)}
@@ -518,9 +519,11 @@ function FeedbackLayerInner({table, page, theme, build, L, people}: FbInnerProps
             {mode && hover && !draft && <div className="fb-hover" style={{left: hover.left - 3, top: hover.top - 3, width: hover.width + 6, height: hover.height + 6}} />}
             {mode && notes.map((n, i) => {
                 const p = fbPinPoint(n);
+                // Comments that tag you stay yellow, so they stand out from everyone else's; the button badge counts only unread ones.
+                const mine = !!me && n.mentioned.includes(me);
                 return p && (
-                    <button key={n.id} type="button" className="fb-pin" style={p} aria-expanded={open === n.id} data-me={unread.includes(n) ? '' : undefined}
-                        aria-label={`Comment ${i + 1} from ${n.by}${unread.includes(n) ? `, ${L.mentionsYou}` : ''}`} title={`${n.by}: ${n.note}`}
+                    <button key={n.id} type="button" className="fb-pin" style={p} aria-expanded={open === n.id} data-me={mine ? '' : undefined}
+                        aria-label={`Comment ${i + 1} from ${n.by}${mine ? `, ${L.mentionsYou}` : ''}`} title={`${n.by}: ${n.note}`}
                         onClick={() => { setDraft(null); setOpen(open === n.id ? null : n.id); }}>{i + 1}</button>
                 );
             })}
