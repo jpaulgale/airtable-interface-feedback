@@ -42,6 +42,12 @@
 .fb-err{color:#b00020;font-size:13px}
 .fb-pin{position:fixed;z-index:2147483000;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:var(--fb-pin-radius);border:2px solid var(--fb-surface);background:var(--fb-accent);color:var(--fb-on-accent);font:700 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer!important;padding:0}
 .fb-pin[aria-expanded=true]{background:var(--fb-ink);color:var(--fb-surface)}
+.fb-pin[data-me]{outline:3px solid var(--fb-mention,#ffd21f);outline-offset:1px}
+.fb-fab-n[data-me]{background:var(--fb-mention,#ffd21f);color:#1d1f25}
+.fb-atwrap{position:relative;flex:1}
+.fb-at{position:absolute;left:0;right:0;top:100%;z-index:2;margin:2px 0 0;padding:4px;list-style:none;background:var(--fb-surface);border:1px solid var(--fb-border);border-radius:calc(var(--fb-radius) - 2px);box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.fb-at li{padding:7px 10px;border-radius:calc(var(--fb-radius) - 4px);cursor:pointer!important}
+.fb-at li[aria-selected=true]{background:var(--fb-subtle)}
 /* @css:end */
 :root{--bg:#f6f6f7;--panel:#fff;--text:#18181b;--line:#e4e4e7;--dim:#71717a}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111113;--panel:#1b1b1f;--text:#ececef;--line:#2e2e33;--dim:#9a9aa3}}
@@ -127,7 +133,7 @@ pre{margin:0;padding:12px;background:var(--bg);border-radius:8px;overflow:auto;f
       <div>"At risk" should link to the filtered list.</div>
       <p class="fb-quote">At risk 3</p>
       <ol class="fb-thread"><li><div class="fb-meta"><b>Dev</b> · Nov 18, 11:05 AM</div><div>Good call — next build.</div></li></ol>
-      <div class="fb-reply"><textarea rows="1" data-ph="replyPlaceholder"></textarea><button class="fb-btn fb-primary" data-label="reply"></button></div>
+      <div class="fb-reply"><textarea rows="1" data-ph="replyPlaceholderMention"></textarea><button class="fb-btn fb-primary" data-label="reply"></button></div>
       <div class="fb-row"><button class="fb-btn" data-label="close"></button><button class="fb-btn" data-label="resolve"></button></div>
     </div>
     <div class="fb-menu" style="left:24px;top:330px"><button><span id="i1"></span> <span data-label="menuHere"></span></button><button><span id="i2"></span> <span data-label="menuShowAll"></span> (2)</button></div>
@@ -135,7 +141,7 @@ pre{margin:0;padding:12px;background:var(--bg);border-radius:8px;overflow:auto;f
       <h3 data-label="composerTitle"></h3>
       <p class="fb-quote">Data migration</p>
       <textarea data-ph="composerPlaceholder">Type here to try it: the box grows with the text, then scrolls past 40% of the window.</textarea>
-      <div class="fb-meta" data-label="composerHint"></div>
+      <div class="fb-meta"><span data-label="mentionHint"></span> <span data-label="composerHint"></span></div>
       <div class="fb-row"><button class="fb-btn" data-label="cancel"></button><button class="fb-btn fb-primary" data-label="save"></button></div>
     </div>
     <div class="fb-banner"><span><b data-label="modeTitle"></b> — <span data-label="modeHint"></span></span></div>
@@ -208,11 +214,15 @@ const LABELS = {
   composerHint:'Enter to save, Shift+Enter for a new line. Everyone can see this comment.',
   cancel:'Cancel', save:'Save comment', saving:'Saving…',
   replyPlaceholder:'Reply…', reply:'Reply', sending:'Sending…', close:'Close', resolve:'Mark resolved',
+  mentionHint:'Type @ to tag someone.', replyPlaceholderMention:'Reply… (@ to tag)', people:'People',
+  mentionOne:'1 mention of you', mentionMany:'{n} mentions of you', mentionsYou:'mentions you',
 };
 const LABEL_NAMES = {button:'Button', exit:'Button in comment mode', modeTitle:'Banner title', modeHint:'Banner hint', modeHintReadOnly:'Banner hint (read-only users)',
   menuHere:'Menu: comment here', menuShowAll:'Menu: show all', composerTitle:'Composer title',
   composerPlaceholder:'Composer placeholder', composerHint:'Composer hint', cancel:'Cancel', save:'Save', saving:'Saving…',
-  replyPlaceholder:'Reply placeholder', reply:'Reply button', sending:'Sending…', close:'Close', resolve:'Resolve'};
+  replyPlaceholder:'Reply placeholder', reply:'Reply button', sending:'Sending…', close:'Close', resolve:'Resolve',
+  mentionHint:'@ hint (composer)', replyPlaceholderMention:'Reply placeholder (tagging on)', people:'@ suggestions list name',
+  mentionOne:'Button: 1 mention', mentionMany:'Button: {n} mentions', mentionsYou:'Pin: mentions you (screen readers)'};
 const labelBox = document.getElementById('labels');
 for (const k in LABELS) labelBox.insertAdjacentHTML('beforeend', `<label class="stack">${LABEL_NAMES[k]} <input type="text" data-l="${k}"></label>`);
 const PIN = {drop:'50% 50% 50% 0',circle:'50%',square:'6px'};

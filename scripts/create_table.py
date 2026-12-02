@@ -28,6 +28,8 @@ FIELDS = [
     {"name": "Anchor", "type": "singleLineText"},
     {"name": "Position", "type": "singleLineText"},
     {"name": "Technical Detail", **LONG},
+    {"name": "Mentioned", "type": "singleLineText"},  # user ids tagged with @, comma-separated
+    {"name": "Seen By", "type": "singleLineText"},  # tagged user ids who have opened the note
     {"name": "Created", "type": "createdTime", "options": {"result": {"type": "dateTime", "options": {
         "dateFormat": {"name": "iso"}, "timeFormat": {"name": "24hour"}, "timeZone": "client"}}}},
 ]

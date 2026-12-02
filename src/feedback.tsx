@@ -12,7 +12,10 @@
 // Context trail (section › table › row › column › control), a Technical Detail block for whoever (or whatever
 // agent) fixes it — HTML snippet, React component names, computed styles, page state — and the Build it was left on.
 // Replies: one long-text cell per note, oldest first, each headed "— Name · date time". Resolve → Status = Resolved.
-import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+// @-mentions (when the table has a "Mentioned" field): type @ in a comment or reply to tag anyone with access to the
+// base. Tags are stored as user ids (plain text, so Airtable sends no email of its own); a tagged person sees an
+// "@N" badge on the Feedback button and a highlighted pin until they open the comment.
+import React, {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useRecords, useSession} from '@airtable/blocks/interface/ui';
 import {type Base, type Table} from '@airtable/blocks/interface/models';
 
@@ -36,18 +39,25 @@ export const FB_LABELS = {
     composerHint: 'Enter to save, Shift+Enter for a new line. Everyone can see this comment.',
     cancel: 'Cancel', save: 'Save comment', saving: 'Saving…',
     replyPlaceholder: 'Reply…', reply: 'Reply', sending: 'Sending…', close: 'Close', resolve: 'Mark resolved',
+    // @-mentions (only shown when the table has a Mentioned field). {n} is replaced with the count.
+    mentionHint: 'Type @ to tag someone.', replyPlaceholderMention: 'Reply… (@ to tag)', people: 'People',
+    mentionOne: '1 mention of you', mentionMany: '{n} mentions of you', mentionsYou: 'mentions you',
 };
 export type FeedbackLabels = typeof FB_LABELS;
 export type FeedbackLayerProps = {
     base: Base; page: string; theme?: Partial<FeedbackTheme>; tableName?: string; build?: string; labels?: Partial<FeedbackLabels>;
+    /** Who can be @-tagged when `base.activeCollaborators` comes back empty (some element types get no collaborator
+     *  list): a table with one record per person and a User (collaborator) field, e.g. {table: 'Team', field: 'User'}. */
+    roster?: {table: string; field: string};
 };
+export type FeedbackPerson = {id: string; name: string};
 const FB_TABLE = 'Interface Feedback';
 // Field names in that table. Missing optional fields are skipped, so a minimal table (Comment, Page, Anchor,
 // Position, Status) works; add the rest for richer traces.
 const FB_F = {
     note: 'Comment', page: 'Page', element: 'Element', text: 'Element Text', anchor: 'Anchor',
     position: 'Position', by: 'Left By', email: 'Left By Email', status: 'Status',
-    context: 'Context', tech: 'Technical Detail', build: 'Build', replies: 'Replies',
+    context: 'Context', tech: 'Technical Detail', build: 'Build', replies: 'Replies', mentioned: 'Mentioned', seen: 'Seen By',
 } as const;
 const FB_BUILD = 'dev';
 const PIN_RADIUS = {drop: '50% 50% 50% 0', circle: '50%', square: '6px'};
@@ -103,10 +113,17 @@ const FB_CSS = `
 .fb-err{color:#b00020;font-size:13px}
 .fb-pin{position:fixed;z-index:2147483000;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:var(--fb-pin-radius);border:2px solid var(--fb-surface);background:var(--fb-accent);color:var(--fb-on-accent);font:700 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer!important;padding:0}
 .fb-pin[aria-expanded=true]{background:var(--fb-ink);color:var(--fb-surface)}
+.fb-pin[data-me]{outline:3px solid var(--fb-mention,#ffd21f);outline-offset:1px}
+.fb-fab-n[data-me]{background:var(--fb-mention,#ffd21f);color:#1d1f25}
+.fb-atwrap{position:relative;flex:1}
+.fb-at{position:absolute;left:0;right:0;top:100%;z-index:2;margin:2px 0 0;padding:4px;list-style:none;background:var(--fb-surface);border:1px solid var(--fb-border);border-radius:calc(var(--fb-radius) - 2px);box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.fb-at li{padding:7px 10px;border-radius:calc(var(--fb-radius) - 4px);cursor:pointer!important}
+.fb-at li[aria-selected=true]{background:var(--fb-subtle)}
 `;
 // @css:end
 
-type FbNote = {id: string; note: string; element: string; text: string; anchor: string; x: number; y: number; by: string; at: Date | null; replies: FbReply[]};
+type FbNote = {id: string; note: string; element: string; text: string; anchor: string; x: number; y: number; by: string; at: Date | null; replies: FbReply[]; mentioned: string[]; seen: string[]};
+const fbIds = (v: string): string[] => v.split(',').map((x) => x.trim()).filter(Boolean);
 type FbReply = {by: string; at: string; text: string};
 type FbDraft = {selected?: string; element: string; context: string; tech: string; text: string; anchor: string; x: number; y: number; cx: number; cy: number};
 
@@ -298,11 +315,33 @@ function fbClamp(x: number, y: number, w = 360, h = 300): {left: number; top: nu
     return {left: Math.max(8, Math.min(x, window.innerWidth - w - 8)), top: Math.max(8, Math.min(y, window.innerHeight - h - 8))};
 }
 
-export function FeedbackLayer({base, page, theme, tableName = FB_TABLE, build = FB_BUILD, labels}: FeedbackLayerProps): React.ReactElement | null {
+export function FeedbackLayer({base, page, theme, tableName = FB_TABLE, build = FB_BUILD, labels, roster}: FeedbackLayerProps): React.ReactElement | null {
     const table = base.getTableByNameIfExists(tableName);
-    return table ? <FeedbackLayerInner table={table} page={page} theme={{...FEEDBACK_THEME, ...theme}} build={build} L={{...FB_LABELS, ...labels}} /> : null;
+    // Anyone with access to the base can be @-tagged. If this element gets no collaborator list, the roster's
+    // collaborator cells stand in.
+    let people: FeedbackPerson[] = [];
+    try { people = fbPeople((base.activeCollaborators || []) as unknown[]); } catch { /* not available here */ }
+    const rosterTable = !people.length && roster ? base.getTableByNameIfExists(roster.table) : null;
+    if (!table) return null;
+    const props = {table, page, theme: {...FEEDBACK_THEME, ...theme}, build, L: {...FB_LABELS, ...labels}};
+    return rosterTable && roster ? <FbRoster {...props} roster={rosterTable} field={roster.field} /> : <FeedbackLayerInner {...props} people={people} />;
 }
-function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page: string; theme: FeedbackTheme; build: string; L: FeedbackLabels}): React.ReactElement {
+function fbPeople(list: unknown[]): FeedbackPerson[] {
+    const seen = new Map<string, FeedbackPerson>();
+    for (const c of list as Array<{id?: string; name?: string} | null>) if (c?.id && c.name) seen.set(c.id, {id: c.id, name: c.name});
+    return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+type FbInnerProps = {table: Table; page: string; theme: FeedbackTheme; build: string; L: FeedbackLabels};
+function FbRoster({roster, field, ...rest}: FbInnerProps & {roster: Table; field: string}): React.ReactElement {
+    const recs = useRecords(roster);
+    const fld = roster.getFieldByNameIfExists(field);
+    const people = useMemo(() => (fld ? fbPeople(recs.map((r) => {
+        const u = r.getCellValue(fld) as {id?: string; name?: string} | null;
+        return u && {id: u.id, name: u.name || r.name};
+    })) : []), [recs, fld]);
+    return <FeedbackLayerInner {...rest} people={people} />;
+}
+function FeedbackLayerInner({table, page, theme, build, L, people}: FbInnerProps & {people: FeedbackPerson[]}): React.ReactElement {
     const session = useSession();
     const user = session?.currentUser ?? null;
     const records = useRecords(table);
@@ -314,7 +353,8 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
             .map((r) => {
                 const [x, y] = s(r, 'position').split(',').map(Number);
                 return {id: r.id, note: s(r, 'note'), element: s(r, 'element'), text: s(r, 'text'), anchor: s(r, 'anchor'),
-                    x: x || 0, y: y || 0, by: s(r, 'by'), at: r.createdTime ?? null, replies: fbParseReplies(s(r, 'replies'))};
+                    x: x || 0, y: y || 0, by: s(r, 'by'), at: r.createdTime ?? null, replies: fbParseReplies(s(r, 'replies')),
+                    mentioned: fbIds(s(r, 'mentioned')), seen: fbIds(s(r, 'seen'))};
             });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [records, page, table]);
@@ -423,7 +463,16 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
         put('by', user?.name || user?.email || 'Unknown');
         put('email', user?.email || '');
         put('status', {name: 'Open'});
+        put('mentioned', tagged(text).join(','));
         await table.createRecordAsync(fields);
+    };
+    // Tagging is on when the table has a Mentioned field. Longest names first, so "@Ann Lee-Smith" isn't also read as "@Ann Lee".
+    const tagPeople = f('mentioned') ? people : [];
+    const tagged = (text: string): string[] => {
+        let t = text;
+        const ids: string[] = [];
+        for (const p of [...tagPeople].sort((a, b) => b.name.length - a.name.length)) if (t.includes('@' + p.name)) { ids.push(p.id); t = t.split('@' + p.name).join(''); }
+        return ids;
     };
     // Appends to the Replies cell as this client currently sees it (live-synced by useRecords).
     const reply = async (id: string, text: string) => {
@@ -432,7 +481,14 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
         const rec = records.find((r) => r.id === id);
         const prev = rec ? rec.getCellValueAsString(fld).trimEnd() : '';
         const head = `— ${(user?.name || user?.email || 'Unknown').replace(/ · /g, ' ')} · ${new Date().toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}`;
-        await table.updateRecordAsync(id, {[fld.id]: `${prev ? prev + '\n\n' : ''}${head}\n${text}`});
+        const upd: Record<string, unknown> = {[fld.id]: `${prev ? prev + '\n\n' : ''}${head}\n${text}`};
+        // Tagging someone in a reply adds them to Mentioned and clears them from Seen By, so their badge comes back.
+        const ids = tagged(text), mf = f('mentioned'), sf = f('seen'), note = notes.find((n) => n.id === id);
+        if (ids.length && mf && note) {
+            upd[mf.id] = [...new Set([...note.mentioned, ...ids])].join(',');
+            if (sf) upd[sf.id] = note.seen.filter((x) => !ids.includes(x)).join(',');
+        }
+        await table.updateRecordAsync(id, upd);
     };
     const resolve = async (id: string) => {
         const fld = f('status');
@@ -440,7 +496,17 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
         setOpen(null);
     };
 
+    const me = user?.id || '';
+    const unread = me ? notes.filter((n) => n.mentioned.includes(me) && !n.seen.includes(me)) : [];
+    const mentions = (unread.length === 1 ? L.mentionOne : L.mentionMany).replace('{n}', String(unread.length));
     const openNote = notes.find((n) => n.id === open) || null;
+    // Opening a comment you were tagged in marks it seen (adds you to Seen By), which clears it from your badge.
+    useEffect(() => {
+        const sf = f('seen');
+        if (!openNote || !me || !sf || !unread.some((n) => n.id === openNote.id) || !table.hasPermissionToUpdateRecords()) return;
+        void table.updateRecordAsync(openNote.id, {[sf.id]: [...openNote.seen, me].join(',')}).catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [openNote?.id]);
     const openAt = openNote ? fbPinPoint(openNote) : null;
     return (
         <div ref={rootRef} className="fb-root" style={fbThemeVars(theme)} data-fab={theme.fabSide}>
@@ -453,8 +519,8 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
             {mode && notes.map((n, i) => {
                 const p = fbPinPoint(n);
                 return p && (
-                    <button key={n.id} type="button" className="fb-pin" style={p} aria-expanded={open === n.id}
-                        aria-label={`Comment ${i + 1} from ${n.by}`} title={`${n.by}: ${n.note}`}
+                    <button key={n.id} type="button" className="fb-pin" style={p} aria-expanded={open === n.id} data-me={unread.includes(n) ? '' : undefined}
+                        aria-label={`Comment ${i + 1} from ${n.by}${unread.includes(n) ? `, ${L.mentionsYou}` : ''}`} title={`${n.by}: ${n.note}`}
                         onClick={() => { setDraft(null); setOpen(open === n.id ? null : n.id); }}>{i + 1}</button>
                 );
             })}
@@ -471,7 +537,7 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
                             ))}
                         </ol>
                     )}
-                    {table.hasPermissionToUpdateRecords() && f('replies') && <FbReplyBox key={openNote.id} L={L} onSend={(t) => reply(openNote.id, t)} />}
+                    {table.hasPermissionToUpdateRecords() && f('replies') && <FbReplyBox key={openNote.id} L={L} people={tagPeople} onSend={(t) => reply(openNote.id, t)} />}
                     <div className="fb-row">
                         <button type="button" className="fb-btn" onClick={() => setOpen(null)}>{L.close}</button>
                         {table.hasPermissionToUpdateRecords() && <button type="button" className="fb-btn" onClick={() => resolve(openNote.id)}>{L.resolve}</button>}
@@ -488,18 +554,18 @@ function FeedbackLayerInner({table, page, theme, build, L}: {table: Table; page:
                     </div>
                 </FbDismiss>
             )}
-            {draft && <FbComposer draft={draft} L={L} onCancel={() => setDraft(null)}
+            {draft && <FbComposer draft={draft} L={L} people={tagPeople} onCancel={() => setDraft(null)}
                 onSave={async (text) => { await save(draft, text); setDraft(null); }} />}
             {/* Compact: accent pill with the chat icon (and a count of open notes); the label slides out on hover or
                 keyboard focus, and stays out in comment mode so "Exit comment mode" is always visible. */}
             <button type="button" className="fb-fab" aria-pressed={mode}
-                aria-label={mode ? L.exit : `${L.button}${notes.length ? ` (${notes.length} open)` : ''}`}
-                onClick={() => { setMode(!mode); setDraft(null); setOpen(null); }}>
+                aria-label={mode ? L.exit : unread.length ? `${mentions}. Open the first.` : `${L.button}${notes.length ? ` (${notes.length} open)` : ''}`}
+                onClick={() => { setMode(!mode); setDraft(null); setOpen(!mode && unread.length ? unread[0].id : null); }}>
                 <span className="fb-fab-icon" aria-hidden="true">
                     {mode ? <FbIconClose /> : <FbIconComment />}
-                    {!mode && notes.length > 0 && <span className="fb-fab-n">{notes.length}</span>}
+                    {!mode && (unread.length > 0 || notes.length > 0) && <span className="fb-fab-n" data-me={unread.length ? '' : undefined}>{unread.length ? `@${unread.length}` : notes.length}</span>}
                 </span>
-                <span className="fb-fab-label" aria-hidden="true">{mode ? L.exit : L.button}</span>
+                <span className="fb-fab-label" aria-hidden="true">{mode ? L.exit : unread.length ? mentions : L.button}</span>
             </button>
         </div>
     );
@@ -526,9 +592,8 @@ function FbDismiss({onDismiss, children}: {onDismiss: () => void; children: Reac
     }, [onDismiss]);
     return <div ref={ref}>{children}</div>;
 }
-function FbReplyBox({L, onSend}: {L: FeedbackLabels; onSend: (t: string) => Promise<void>}): React.ReactElement {
+function FbReplyBox({L, people, onSend}: {L: FeedbackLabels; people: FeedbackPerson[]; onSend: (t: string) => Promise<void>}): React.ReactElement {
     const [text, setText] = useState('');
-    const grow = useAutoGrow(text);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState('');
     const send = async () => {
@@ -541,17 +606,16 @@ function FbReplyBox({L, onSend}: {L: FeedbackLabels; onSend: (t: string) => Prom
     return (
         <div>
             <div className="fb-reply">
-                <textarea ref={grow} rows={1} aria-label={L.reply} placeholder={L.replyPlaceholder} value={text} onChange={(e) => setText(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+                <FbAtText rows={1} aria-label={L.reply} placeholder={people.length ? L.replyPlaceholderMention : L.replyPlaceholder} value={text} onChange={setText}
+                    people={people} peopleLabel={L.people} onEnter={send} />
                 <button type="button" className="fb-btn fb-primary" disabled={!text.trim() || busy} onClick={send}>{busy ? L.sending : L.reply}</button>
             </div>
             {err && <div className="fb-err" role="alert">{err}</div>}
         </div>
     );
 }
-function FbComposer({draft, L, onCancel, onSave}: {draft: FbDraft; L: FeedbackLabels; onCancel: () => void; onSave: (t: string) => Promise<void>}): React.ReactElement {
+function FbComposer({draft, L, people, onCancel, onSave}: {draft: FbDraft; L: FeedbackLabels; people: FeedbackPerson[]; onCancel: () => void; onSave: (t: string) => Promise<void>}): React.ReactElement {
     const [text, setText] = useState('');
-    const grow = useAutoGrow(text);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState('');
     const submit = async () => {
@@ -564,14 +628,57 @@ function FbComposer({draft, L, onCancel, onSave}: {draft: FbDraft; L: FeedbackLa
         <div className="fb-card" role="dialog" aria-label={L.composerTitle} style={fbClamp(draft.cx + 12, draft.cy + 12)}>
             <h3>{L.composerTitle}</h3>
             {draft.text && <p className="fb-quote">{draft.text}</p>}
-            <textarea ref={grow} autoFocus value={text} placeholder={L.composerPlaceholder} onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
-            <div className="fb-meta">{L.composerHint}</div>
+            <FbAtText autoFocus aria-label={L.composerTitle} value={text} placeholder={L.composerPlaceholder} onChange={setText}
+                people={people} peopleLabel={L.people} onEnter={submit} />
+            <div className="fb-meta">{people.length ? `${L.mentionHint} ` : ''}{L.composerHint}</div>
             {err && <div className="fb-err" role="alert">{err}</div>}
             <div className="fb-row">
                 <button type="button" className="fb-btn" onClick={onCancel}>{L.cancel}</button>
                 <button type="button" className="fb-btn fb-primary" disabled={!text.trim() || busy} onClick={submit}>{busy ? L.saving : L.save}</button>
             </div>
+        </div>
+    );
+}
+// A growing textarea that suggests people after "@": arrows or the mouse pick one, Enter or Tab inserts "@Full Name ".
+// With no people it's a plain textarea (Enter submits, Shift+Enter is a new line).
+type FbAtTextProps = {value: string; onChange: (v: string) => void; people: FeedbackPerson[]; peopleLabel: string; onEnter: () => void}
+    & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'>;
+function FbAtText({value, onChange, people, peopleLabel, onEnter, ...rest}: FbAtTextProps): React.ReactElement {
+    const ref = useAutoGrow(value);
+    const lid = useId();
+    const [q, setQ] = useState<string | null>(null);
+    const [i, setI] = useState(0);
+    const hits = q == null ? [] : people.filter((p) => p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(q))).slice(0, 6);
+    const look = (el: HTMLTextAreaElement) => {
+        const m = people.length ? /(?:^|\s)@([^\s@]*)$/.exec(el.value.slice(0, el.selectionStart)) : null;
+        setQ(m ? m[1].toLowerCase() : null);
+        setI(0);
+    };
+    const pick = (p: FeedbackPerson) => {
+        const el = ref.current;
+        if (!el) return;
+        const before = el.value.slice(0, el.selectionStart).replace(/@[^\s@]*$/, `@${p.name} `);
+        onChange(before + el.value.slice(el.selectionStart));
+        setQ(null);
+        requestAnimationFrame(() => { el.focus(); el.setSelectionRange(before.length, before.length); });
+    };
+    return (
+        <div className="fb-atwrap">
+            <textarea ref={ref} {...rest} value={value} aria-autocomplete={people.length ? 'list' : undefined}
+                aria-controls={hits.length ? lid : undefined} aria-activedescendant={hits.length ? `${lid}-${i}` : undefined}
+                onChange={(e) => { onChange(e.target.value); look(e.target); }} onSelect={(e) => look(e.currentTarget)} onBlur={() => setQ(null)}
+                onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (hits.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setI((i + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length); }
+                    else if (hits.length && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); pick(hits[i]); }
+                    else if (hits.length && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setQ(null); }
+                    else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onEnter(); }
+                }} />
+            {hits.length > 0 && (
+                <ul id={lid} role="listbox" aria-label={peopleLabel} className="fb-at">
+                    {hits.map((p, k) => <li key={p.id} id={`${lid}-${k}`} role="option" aria-selected={k === i} onMouseDown={(e) => { e.preventDefault(); pick(p); }}>{p.name}</li>)}
+                </ul>
+            )}
         </div>
     );
 }

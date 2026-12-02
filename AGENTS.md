@@ -4,7 +4,7 @@ Goal: add review comments to an Airtable interface extension.
 
 1. Copy `src/feedback.tsx` into the extension's frontend folder (next to the file that calls `initializeBlock`).
 2. If the user gave you a theme (from the playground), replace the `FEEDBACK_THEME` object with it. Don't change the CSS.
-3. Render `<FeedbackLayer base={base} page="<Page name>" />` once, at the top level of the App, as a sibling of the main content. Use one distinct `page` value per interface page. Pass `build` if the project has a version or commit stamp.
+3. Render `<FeedbackLayer base={base} page="<Page name>" />` once, at the top level of the App, as a sibling of the main content. Use one distinct `page` value per interface page. Pass `build` if the project has a version or commit stamp. @-mentions work when the table has the Mentioned and Seen By fields. If tagging suggests nobody (the element gets no collaborators), pass `roster={{table, field}}` pointing at a people table with a User field.
 4. Make sure the base has the table: `AIRTABLE_PAT=... uv run scripts/create_table.py <baseId>`. If you have no token, use the Airtable MCP `create_table` with the fields from README.md.
 5. Verify: type-check, release, open the page, leave a comment, and confirm a record appears with Page, Context and Technical Detail filled.
 
